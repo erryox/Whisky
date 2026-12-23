@@ -19,6 +19,7 @@
 
 import Foundation
 import os.log
+import SemanticVersion
 
 private let logger = Logger(subsystem: Bundle.whiskyBundleIdentifier, category: "Wine")
 
@@ -533,7 +534,7 @@ public class Wine {
             )
         )
 
-        var wineEnvironment = launchEnvironment(
+        var wineEnvironment = await launchEnvironment(
             for: url, bottle: bottle, backend: effectiveBackend, environment: environment,
             programOverrides: programOverrides, programSettings: programSettings, callerProfile: gameProfileEnvironment,
             descendantExecutables: overridesApplyToDescendants ? descendantExecutables : nil,
@@ -581,8 +582,8 @@ public class Wine {
     }
 
     /// The environment a launch runs with: `constructWineEnvironment` with the
-    /// game's stored GameDB profile, plus the executable DXMT's Metal capture
-    /// needs named.
+    /// game's stored GameDB profile, the application's display name and the
+    /// executable DXMT's Metal capture needs named.
     ///
     /// - Parameters:
     ///   - url: The executable being launched.
@@ -595,6 +596,7 @@ public class Wine {
     ///     plan's), which wins over a profile stored in the bottle settings.
     ///   - descendantExecutables: The game's executables when the launch only
     ///     carries their plan, or `nil` when `url` is what renders.
+    ///   - runtimeVersion: The Wine Libraries version used for Dock integration.
     ///   - recommendedBackend: What `.recommended` resolves to for the bottle.
     ///   - builtinD3D12IsD3DMetal: Whether the runtime's builtin `d3d12` is D3DMetal's.
     @MainActor
@@ -604,9 +606,10 @@ public class Wine {
         programOverrides: ProgramOverrides? = nil, programSettings: ProgramSettings? = nil,
         callerProfile: [String: String] = [:],
         descendantExecutables: [String]? = nil,
+        runtimeVersion: @autoclosure () -> SemanticVersion? = WhiskyWineInstaller.whiskyWineVersion(),
         recommendedBackend: GraphicsBackend? = nil,
         builtinD3D12IsD3DMetal: Bool = GPTKImporter.isDeployed()
-    ) -> [String: String] {
+    ) async -> [String: String] {
         // A game configuration applied before the game was in the bottle keeps
         // its variables in the bottle settings, scoped to the game's executables.
         // The caller's profile (a Steam launch plan) wins where both set one.
@@ -622,6 +625,10 @@ public class Wine {
             in: &wineEnvironment, backend: backend, metalTrace: bottle.settings.metalTrace,
             url: url, descendantExecutables: descendantExecutables
         )
+        if url.pathExtension.lowercased() == "exe",
+           let version = runtimeVersion(), version >= SemanticVersion(4, 8, 11) {
+            await WineDock.apply(to: &wineEnvironment, executable: url, bottle: bottle)
+        }
         return wineEnvironment
     }
 

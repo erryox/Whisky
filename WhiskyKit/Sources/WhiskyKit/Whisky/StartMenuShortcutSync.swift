@@ -34,8 +34,6 @@ public enum StartMenuShortcutSync {
         /// The URL to pin: the scanned program's own URL when the bottle scan
         /// found the target, the shortcut's target otherwise.
         let url: URL
-        /// The shortcut's name, used for a pin the scan didn't find.
-        let name: String
         /// The program from the bottle scan, if it found the target.
         let scanned: Program?
     }
@@ -114,7 +112,7 @@ public enum StartMenuShortcutSync {
             let scanned = bottle.programs.first {
                 $0.url.path(percentEncoded: false).caseInsensitiveCompare(targetPath) == .orderedSame
             }
-            candidates.append(Candidate(url: scanned?.url ?? target, name: name, scanned: scanned))
+            candidates.append(Candidate(url: scanned?.url ?? target, scanned: scanned))
         }
         return candidates
     }
@@ -131,7 +129,9 @@ public enum StartMenuShortcutSync {
                 // `pinned`'s setter writes the pin entry.
                 scanned.pinned = true
             } else {
-                bottle.settings.pins.append(PinnedProgram(name: candidate.name, url: candidate.url))
+                bottle.settings.pins.append(PinnedProgram(
+                    name: PinnedProgram.suggestedName(for: candidate.url), url: candidate.url
+                ))
                 pinnedOutsideScan = true
             }
         }

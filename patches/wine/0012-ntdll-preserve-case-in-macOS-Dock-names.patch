@@ -1,0 +1,137 @@
+Subject: [PATCH] ntdll: Preserve the exact spelling of macOS Dock names
+
+Launch Services resolves a loader's on-disk path for the Dock, whereas
+the application menu uses the requested name. A bootstrapper called
+steam can claim the link before its UI requests Steam. Even links in
+different directories can resolve to the same path if they share an inode.
+
+Use a stable directory keyed by the label's exact UTF-8 spelling and
+clone the loader on APFS to give custom names distinct file IDs. Keep
+the original hard link fallback for filesystems without clone support.
+
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 4b379ef..682a451 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -59,6 +59,7 @@
+ # include <sys/sysctl.h>
+ #endif
+ #ifdef __APPLE__
++# include <sys/clonefile.h>
+ # include <CoreFoundation/CoreFoundation.h>
+ # define LoadResource MacLoadResource
+ # define GetCurrentThread MacGetCurrentThread
+@@ -493,28 +494,33 @@ static char *extract_exe_name(const char *exe_path)
+     return ret;
+ }
+
+-/* Returns a path to $TMPDIR/winetemp-<wineloader_inode>-<wineloader_size_in_bytes>-<wineloader_mtime_sec>-<-wineloader_mtime_nsec>
+- * The intention is that all links to the same wineloader will go in the same directory, and a different directory
+- * will be used if wineloader is updated or modified.
+- */
+-static char *create_tempdir(const char *wineloader_path)
++/* Keep a stable directory per loader version and application name. */
++static char *create_tempdir(const char *wineloader_path, const char *exe_name)
+ {
+-    char *str, *ntdll, *p, *tempdir = malloc(MAX_PATH);
++    char *str, *ntdll, *p, *tempdir = malloc(PATH_MAX);
++    const unsigned char *name = (const unsigned char *)exe_name;
++    unsigned long long key = 14695981039346656037ULL;
+     struct stat st;
+     size_t n;
+
+-    if (!confstr(_CS_DARWIN_USER_TEMP_DIR, tempdir, MAX_PATH))
++    /* The Dock reads the spelling on disk. On a case-insensitive volume,
++     * "steam" and "Steam" would otherwise share whichever link came first.
++     * Include the exact UTF-8 spelling in the directory key (FNV-1a). */
++    if (name) while (*name) key = (key ^ *name++) * 1099511628211ULL;
++
++    if (!tempdir || !confstr(_CS_DARWIN_USER_TEMP_DIR, tempdir, PATH_MAX))
+         goto fail;
+
+     if (stat(wineloader_path, &st))
+         goto fail;
+
+-    if (!asprintf(&str, "/winetemp-%llu-%llu-%lu-%lu/", st.st_ino, st.st_size, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec))
++    if (asprintf(&str, "/winetemp-%llu-%llu-%lu-%lu-app%016llx/", st.st_ino, st.st_size,
++                 st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec, key) < 0)
+         goto fail;
+
+-    n = strlcat(tempdir, str, MAX_PATH);
++    n = strlcat(tempdir, str, PATH_MAX);
+     free(str);
+-    if (n >= MAX_PATH)
++    if (n >= PATH_MAX)
+         goto fail;
+
+     /* mkdir may fail if the directory already exists but that's ok */
+@@ -536,27 +542,34 @@ fail:
+ }
+
+
+-static char *create_preloader_link(const char *wineloader_path, const char *exe_name)
++static char *create_preloader_link(const char *wineloader_path, const char *exe_name, int custom)
+ {
+     struct stat st;
+-    char *linkpath = create_tempdir(wineloader_path);
++    char *linkpath = create_tempdir(wineloader_path, custom ? exe_name : NULL);
+
+     if (!linkpath)
+         return NULL;
+
+-    if (strlcat(linkpath, exe_name, MAX_PATH) >= MAX_PATH)
++    if (strlcat(linkpath, exe_name, PATH_MAX) >= PATH_MAX)
+         goto fail;
+
+     /* If the link already exists, use it (if it's in this dir, it points to the right place). */
+     if (!stat(linkpath, &st))
+         return linkpath;
+
+-    /* Try a hard link first, to avoid the little "alias" arrow that the Dock puts on the icon.
+-     * But if that fails, fall back to a symlink.
+-     */
++    /* Launch Services can resolve a hard link back to another process's
++     * path. Give each custom label a distinct file ID on APFS. */
++    if (custom && !clonefile(wineloader_path, linkpath, 0))
++        return linkpath;
++
++    /* Keep the original fallback for volumes without cloning support. */
+     if (!link(wineloader_path, linkpath) || !symlink(wineloader_path, linkpath))
+         return linkpath;
+
++    /* A sibling helper may have installed the same link concurrently. */
++    if (errno == EEXIST && !stat(linkpath, &st))
++        return linkpath;
++
+ fail:
+     free(linkpath);
+     return NULL;
+@@ -600,12 +613,12 @@ static char *get_app_display_name(const char *image_path)
+     char *ret, *p;
+
+     if (!name || !name[0] || name[0] == '.' || !(ret = strdup(name)))
+-        return extract_exe_name(image_path);
++        return NULL;
+
+     if (owner && owner[0] && !image_is(image_path, owner))
+     {
+         free(ret);
+-        return extract_exe_name(image_path);
++        return NULL;
+     }
+
+     for (p = ret; *p; p++)
+@@ -617,9 +630,12 @@ static char *get_app_display_name(const char *image_path)
+ static void replace_wineloader_path_with_link(char **wineloader_path, const char *image_path)
+ {
+     char *app_name = get_app_display_name(image_path);
++    int custom = app_name != NULL;
++
++    if (!app_name) app_name = extract_exe_name(image_path);
+     if (app_name)
+     {
+-        char *preloader_path = create_preloader_link(*wineloader_path, app_name);
++        char *preloader_path = create_preloader_link(*wineloader_path, app_name, custom);
+         if (preloader_path)
+         {
+             free(*wineloader_path);

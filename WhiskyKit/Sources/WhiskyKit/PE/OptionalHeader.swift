@@ -214,6 +214,8 @@ extension PEFile {
     public enum DataDirectoryIndex: Int, Sendable {
         /// The import table: the DLLs the loader binds at startup.
         case importTable = 1
+        /// The root of the resource directory tree.
+        case resourceTable = 2
         /// The delay-load import table: DLLs bound on first call.
         case delayImportDescriptor = 13
     }

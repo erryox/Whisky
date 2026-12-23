@@ -19,6 +19,12 @@
 import Foundation
 
 public extension BottleSettings {
+    /// Use the same Windows path comparison for launches and shortcut imports.
+    internal func pin(for url: URL) -> PinnedProgram? {
+        let key = Self.pinKey(url)
+        return pins.first { $0.url.map(Self.pinKey) == key }
+    }
+
     /// Which of a Start Menu scan's findings should be pinned.
     ///
     /// The scan runs every time a bottle screen opens and after every launch,

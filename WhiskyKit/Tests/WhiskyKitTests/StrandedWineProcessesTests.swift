@@ -101,6 +101,40 @@ final class StrandedWineProcessesTests: XCTestCase {
         XCTAssertFalse(StrandedWineProcesses.isWineLoader("/Applications/Whisky.app/Contents/MacOS/Whisky"))
     }
 
+    func testNamedLoaderLinksMustPointToTheBundledLoader() throws {
+        let folder = tempDir.appending(path: "winetemp-test")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let binary = tempDir.appending(path: "wine")
+        let alias = tempDir.appending(path: "wine64")
+        try Data().write(to: binary)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: binary)
+        let client = folder.appending(path: "Steam")
+        let game = folder.appending(path: "Game")
+        let other = folder.appending(path: "steamwebhelper")
+        try FileManager.default.linkItem(at: binary, to: client)
+        try FileManager.default.createSymbolicLink(at: game, withDestinationURL: binary)
+        try Data().write(to: other)
+
+        XCTAssertTrue(StrandedWineProcesses.isWineLoader(client.path, loader: alias))
+        XCTAssertTrue(StrandedWineProcesses.isWineLoader(game.path, loader: alias))
+        XCTAssertFalse(StrandedWineProcesses.isWineLoader(other.path, loader: alias))
+        XCTAssertFalse(StrandedWineProcesses.isWineLoader(client.path, loader: tempDir.appending(path: "missing")))
+    }
+
+    func testNamedLoaderCloneRequiresMatchingCacheAndContents() throws {
+        let binary = tempDir.appending(path: "wine")
+        try Data("loader".utf8).write(to: binary)
+        var info = stat()
+        XCTAssertEqual(stat(binary.path, &info), 0)
+        let folder = tempDir.appending(path: "winetemp-\(info.st_ino)-6-1-0-app1234")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let clone = folder.appending(path: "Steam")
+        try FileManager.default.copyItem(at: binary, to: clone)
+        XCTAssertTrue(StrandedWineProcesses.isWineLoader(clone.path, loader: binary))
+        try Data("foobar".utf8).write(to: clone)
+        XCTAssertFalse(StrandedWineProcesses.isWineLoader(clone.path, loader: binary))
+    }
+
     func testMapsFileMatchesOnlyInsideTheFolder() {
         let folder = "/private/tmp/.wine-501/server-100000f-4bc6024"
         XCTAssertTrue(StrandedWineProcesses.mapsFile(in: folder, paths: ["/usr/lib/dyld", "\(folder)/tmpmap-d03b1724"]))

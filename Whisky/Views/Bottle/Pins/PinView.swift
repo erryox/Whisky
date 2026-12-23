@@ -22,13 +22,12 @@ import WhiskyKit
 struct PinView: View {
     @ObservedObject var bottle: Bottle
     @ObservedObject var program: Program
-    @State var pin: PinnedProgram
+    let pin: PinnedProgram
     @Binding var path: NavigationPath
     @Binding var toast: ToastData?
 
     @State private var image: Image?
     @State private var showRenameSheet = false
-    @State private var name: String = ""
     @State private var opening: Bool = false
 
     var body: some View {
@@ -46,7 +45,7 @@ struct PinView: View {
             .scaleEffect(opening ? 2 : 1)
             .opacity(opening ? 0 : 1)
             Spacer()
-            Text(name)
+            Text(pin.name)
                 .multilineTextAlignment(.center)
                 .lineLimit(2, reservesSpace: true)
         }
@@ -82,22 +81,14 @@ struct PinView: View {
             runProgram()
         }
         .sheet(isPresented: $showRenameSheet) {
-            RenameView("rename.pin.title", name: name) { newName in
-                name = newName
+            RenameView("rename.pin.title", name: pin.name) { newName in
+                guard let index = bottle.settings.pins.firstIndex(where: { $0.url == pin.url }) else { return }
+                bottle.settings.pins[index].name = newName
             }
         }
         .task {
-            name = pin.name
             let icon = await IconCache.shared.iconOrFallback(for: program.url, peFile: program.peFile)
             self.image = Image(nsImage: icon)
-        }
-        .onChange(of: name) {
-            if let index = bottle.settings.pins.firstIndex(where: {
-                let exists = FileManager.default.fileExists(atPath: pin.url?.path(percentEncoded: false) ?? "")
-                return $0.url == pin.url && exists
-            }) {
-                bottle.settings.pins[index].name = name
-            }
         }
     }
 

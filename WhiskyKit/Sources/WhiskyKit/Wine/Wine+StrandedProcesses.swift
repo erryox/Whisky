@@ -75,9 +75,26 @@ public enum StrandedWineProcesses {
 
     /// Whether an executable path is one of Wine's loaders, which every Wine
     /// process runs as (whatever Windows program it hosts).
-    static func isWineLoader(_ path: String) -> Bool {
-        let name = (path as NSString).lastPathComponent
-        return ["wine", "wine64", "wine-preloader", "wine64-preloader"].contains(name)
+    static func isWineLoader(_ path: String, loader: URL = Wine.wineBinary) -> Bool {
+        let executable = path as NSString
+        if ["wine", "wine64", "wine-preloader", "wine64-preloader"].contains(executable.lastPathComponent) {
+            return true
+        }
+        // With WINEDLLPATH, winecx launches clients through named links or APFS clones.
+        let directory = (executable.deletingLastPathComponent as NSString).lastPathComponent
+        guard directory.hasPrefix("winetemp-") else { return false }
+        let originalPath = loader.resolvingSymlinksInPath().path(percentEncoded: false)
+        var candidate = stat()
+        var original = stat()
+        guard stat(path, &candidate) == 0, stat(originalPath, &original) == 0,
+              candidate.st_dev == original.st_dev else { return false }
+        if candidate.st_ino == original.st_ino { return true }
+
+        // A clone has its own inode. Match the loader's cache directory and
+        // verify the entire executable before counting it as a Wine process.
+        guard directory.hasPrefix("winetemp-\(original.st_ino)-"), directory.contains("-app"),
+              candidate.st_size == original.st_size, candidate.st_mode & S_IFMT == S_IFREG else { return false }
+        return FileManager.default.contentsEqual(atPath: path, andPath: originalPath)
     }
 
     /// Whether any of `paths` lies inside `folderPath` (a resolved path, no

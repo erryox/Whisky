@@ -25,6 +25,7 @@ struct PinCreationView: View {
 
     @State private var newPinURL: URL?
     @State private var pinPath: String = ""
+    @State private var suggestedName = ""
     @State private var newPinName: String = ""
     @State private var isDuplicate: Bool = false
 
@@ -81,16 +82,16 @@ struct PinCreationView: View {
                     }
                 }
             }
-            .onChange(of: newPinURL, initial: true) { oldValue, newValue in
-                guard let newValue else { return }
-
-                // Only reset newPinName if the textbox hasn't been modified
-                if newPinName.isEmpty ||
-                    newPinName == oldValue?.deletingPathExtension().lastPathComponent {
-                    newPinName = newValue.deletingPathExtension().lastPathComponent
-                }
-
-                pinPath = newValue.prettyPath()
+            .task(id: newPinURL) {
+                guard let url = newPinURL else { return }
+                pinPath = url.prettyPath()
+                if newPinName == suggestedName { newPinName = "" }
+                let suggestion = await Task.detached(priority: .userInitiated) {
+                    PinnedProgram.suggestedName(for: url)
+                }.value
+                guard !Task.isCancelled, newPinURL == url else { return }
+                suggestedName = suggestion
+                if newPinName.isEmpty { newPinName = suggestion }
             }
             .onSubmit {
                 submit()
@@ -101,7 +102,7 @@ struct PinCreationView: View {
     }
 
     func submit() {
-        guard let newPinURL else { return }
+        guard let newPinURL, !newPinName.isEmpty else { return }
 
         // Ensure this pin doesn't already exist
         guard !bottle.settings.pins.contains(where: { $0.url == newPinURL })

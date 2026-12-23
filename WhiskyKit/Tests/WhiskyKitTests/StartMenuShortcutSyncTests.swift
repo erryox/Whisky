@@ -108,14 +108,14 @@ final class StartMenuShortcutSyncTests: XCTestCase {
         ))
     }
 
-    func testPinsTargetOutsideTheScanUnderTheShortcutName() throws {
+    func testPinsTargetOutsideTheScanWithTheGeneratedName() throws {
         let exe = try makeExe("Games/Racer/racer_x64.exe")
         try writeShortcut(desktop.appending(path: "Racer.lnk"), to: #"C:\Games\Racer\racer_x64.exe"#)
         let bottle = Bottle(bottleUrl: bottleURL)
 
         XCTAssertTrue(sync(bottle))
 
-        XCTAssertEqual(bottle.settings.pins.map(\.name), ["Racer"])
+        XCTAssertEqual(bottle.settings.pins.map(\.name), ["racer_x64"])
         XCTAssertEqual(
             bottle.settings.pins.compactMap { $0.url?.path(percentEncoded: false) },
             [exe.path(percentEncoded: false)]
@@ -132,7 +132,7 @@ final class StartMenuShortcutSyncTests: XCTestCase {
 
         try makeExe("Tools/tool.exe")
         XCTAssertTrue(sync(bottle))
-        XCTAssertEqual(bottle.settings.pins.map(\.name), ["Tool"])
+        XCTAssertEqual(bottle.settings.pins.map(\.name), ["tool"])
     }
 
     func testUnreadableShortcutIsNotRecorded() throws {
@@ -175,7 +175,7 @@ final class StartMenuShortcutSyncTests: XCTestCase {
         try makeExe("Games/Racer/racer.exe")
         try writeShortcut(link, to: #"C:\Games\Racer\racer.exe"#)
         XCTAssertTrue(sync(bottle))
-        XCTAssertEqual(bottle.settings.pins.map(\.name), ["Racer"])
+        XCTAssertEqual(bottle.settings.pins.map(\.name), ["racer"])
     }
 
     func testNewShortcutLeavesAnUnpinnedProgramAlone() throws {
@@ -236,7 +236,7 @@ final class StartMenuShortcutSyncTests: XCTestCase {
 
         XCTAssertTrue(sync(bottle))
 
-        XCTAssertEqual(bottle.settings.pins.map(\.name), ["Racer"])
+        XCTAssertEqual(bottle.settings.pins.map(\.name), ["racer"])
         XCTAssertFalse(bottle.programs[0].pinned)
         XCTAssertTrue(HandledShortcuts.load(from: bottleURL).contains(
             gameLink,

@@ -1,0 +1,101 @@
+Subject: [PATCH] loader: Preserve Unicode and XML in application menu names
+
+The template used to omit the padding expected by the loader. A product
+name was cut to 28 bytes, sometimes splitting a UTF-8 character. Reserve
+space in the existing comment and escape names as XML text.
+
+diff --git a/loader/main.c b/loader/main.c
+index 64af5d2..fcd71fc 100644
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -173,7 +173,36 @@ static void *try_dlopen( const char *argv0 )
+ }
+
+ #ifdef __APPLE__
+-#define min(a,b)   (((a) < (b)) ? (a) : (b))
++/* CFBundleName is XML. Keep whole UTF-8 characters and complete entities
++ * even if the label exceeds the reserved space in the embedded plist. */
++static size_t copy_bundle_name(char *dst, size_t capacity, const char *name, size_t length)
++{
++    size_t used = 0;
++    while (length)
++    {
++        const char *bytes = name;
++        size_t count = 1, consumed = 1;
++
++        switch (*name)
++        {
++        case '&': bytes = "&amp;"; count = 5; break;
++        case '<': bytes = "&lt;"; count = 4; break;
++        case '>': bytes = "&gt;"; count = 4; break;
++        default:
++            while (consumed < length && (name[consumed] & 0xc0) == 0x80) consumed++;
++            count = consumed;
++            break;
++        }
++        if (count > capacity - used) break;
++        memcpy(dst + used, bytes, count);
++        used += count;
++        name += consumed;
++        length -= consumed;
++    }
++    return used;
++}
++
++
+ /***********************************************************************
+  *           apple_override_bundle_name
+  *
+@@ -192,7 +221,7 @@ static void apple_override_bundle_name( int argc, char *argv[] )
+     const size_t prefix_len = strlen(prefix);
+     static const char suffix[] = "</string>";
+     const size_t suffix_len = strlen(suffix);
+-    static const char padding[] = "<!-- bundle name padding -->";
++    static const char padding[] = "<!-- bundle name padding";
+     const size_t padding_len = strlen(padding);
+     char* bundle_name;
+     const char* p;
+@@ -224,9 +253,12 @@ static void apple_override_bundle_name( int argc, char *argv[] )
+     remaining -= bundle_name_len + suffix_len;
+
+     max_bundle_name_len = bundle_name_len;
+-    if (padding_len <= remaining &&
+-        !memcmp(bundle_name + bundle_name_len + suffix_len, padding, padding_len))
+-        max_bundle_name_len += padding_len;
++    p += suffix_len;
++    if (padding_len <= remaining && !memcmp(p, padding, padding_len))
++    {
++        const char *end_padding = strnstr(p, "-->", remaining);
++        if (end_padding) max_bundle_name_len += end_padding + 3 - p;
++    }
+
+     if (!new_bundle_name)
+     {
+@@ -254,8 +286,7 @@ static void apple_override_bundle_name( int argc, char *argv[] )
+     if (vm_protect(mach_task_self(), start, end - start, 0,
+                    VM_PROT_READ|VM_PROT_WRITE|VM_PROT_EXECUTE|VM_PROT_COPY) == KERN_SUCCESS)
+     {
+-        size_t copy_len = min(new_bundle_name_len, max_bundle_name_len);
+-        memcpy(bundle_name, new_bundle_name, copy_len);
++        size_t copy_len = copy_bundle_name(bundle_name, max_bundle_name_len, new_bundle_name, new_bundle_name_len);
+         memcpy(bundle_name + copy_len, suffix, suffix_len);
+         if (copy_len < max_bundle_name_len)
+             memset(bundle_name + copy_len + suffix_len, ' ', max_bundle_name_len - copy_len);
+diff --git a/loader/wine_info.plist.in b/loader/wine_info.plist.in
+index beb1c33..949fe30 100644
+--- a/loader/wine_info.plist.in
++++ b/loader/wine_info.plist.in
+@@ -13,7 +13,12 @@
+     <key>CFBundleInfoDictionaryVersion</key>
+     <string>6.0</string>
+     <key>CFBundleName</key>
+-    <string>CrossOver-Hosted Application</string><!-- CrossOver Hack 10913 -->
++    <string>CrossOver-Hosted Application</string><!-- bundle name padding
++    ................................................................................................
++    ................................................................................................
++    ................................................................................................
++    ................................................................................................
++    -->
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleShortVersionString</key>

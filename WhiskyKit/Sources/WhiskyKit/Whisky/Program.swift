@@ -144,8 +144,7 @@ public final class Program: ObservableObject, Equatable, Hashable, Identifiable 
                 }
                 guard !bottle.settings.pins.contains(where: { $0.url == url }) else { return }
                 bottle.settings.pins.append(PinnedProgram(
-                    name: name.replacingOccurrences(of: ".exe", with: ""),
-                    url: url
+                    name: PinnedProgram.suggestedName(for: url, peFile: peFile), url: url
                 ))
             } else {
                 bottle.settings.unpin(url)
