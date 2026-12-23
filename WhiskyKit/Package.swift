@@ -42,6 +42,8 @@ let package = Package(
                 .process("Diagnostics/Resources/"),
                 .process("GameDatabase/Resources/"),
                 .process("Troubleshooting/Resources/"),
+                // Keep the relative paths used by Wine's macOS icon loader.
+                .copy("Wine/DockIcon"),
                 // Copied rather than processed: it is a PE binary built by
                 // scripts/discord-bridge, not something the resource pipeline
                 // should try to interpret.

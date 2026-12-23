@@ -26,6 +26,19 @@ private let envLogger = Logger(subsystem: Bundle.whiskyBundleIdentifier, categor
 
 // swiftlint:disable cyclomatic_complexity
 extension Wine {
+    // winecx's WineIconUtils looks two directories above CX_ROOT for
+    // Resources/app-icon-roundrect-mask.png. Use the Icon Composer source
+    // directory as a real, read-only anchor in the same package, so children
+    // can apply the mask to their own EXE icons without inheriting a logo.
+    static let dockIconRoot: String? = {
+        guard let folder = Bundle.module.url(forResource: "DockIcon", withExtension: nil) else { return nil }
+        let root = folder.appending(path: "Source/White.icon")
+        let mask = folder.appending(path: "Resources/app-icon-roundrect-mask.png")
+        guard FileManager.default.isReadableFile(atPath: mask.path(percentEncoded: false)),
+              FileManager.default.fileExists(atPath: root.path(percentEncoded: false)) else { return nil }
+        return root.path(percentEncoded: false)
+    }()
+
     /// Construct an environment merging the bottle values with the given values
     /// using EnvironmentBuilder with 8-layer resolution.
     ///
@@ -72,6 +85,9 @@ extension Wine {
         // applyMacOSCompatibilityFixes() is still called for the conditional WINEESYNC logic.
         for fix in MacOSCompatibilityFixes.activeFixes() {
             builder.set(fix.key, fix.value, layer: .platform, reason: fix.reason)
+        }
+        if let root = ProcessInfo.processInfo.environment["CX_ROOT"] ?? dockIconRoot {
+            builder.set("CX_ROOT", root, layer: .platform, reason: "Wine Dock icon mask")
         }
         // Forward host timezone so games that read system time/date behave correctly.
         // macOS does not export TZ by default; without this, Wine sees UTC.
