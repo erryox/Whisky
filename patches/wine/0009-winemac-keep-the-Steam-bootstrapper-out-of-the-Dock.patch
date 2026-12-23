@@ -1,0 +1,99 @@
+Subject: [PATCH] winemac: Keep the Steam bootstrapper out of the Dock
+
+Only Steam's web helper owns the library window. Let the bootstrapper
+show and activate its dialogs without becoming a second Dock application.
+Identify the client by its Windows image name and installation directory.
+Exclude library games even if they ship their own steamclient.dll.
+
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index c60da48..7a0b0d4 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -295,7 +295,11 @@ - (void) changeEditMenuKeyEquivalentsForWindow:(NSWindow*)window
+
+     - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+     {
+-        if ([NSApp activationPolicy] != NSApplicationActivationPolicyRegular)
++        /* An accessory can still activate its own dialogs. */
++        NSApplicationActivationPolicy policy = dock_accessory ?
++            NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
++
++        if ([NSApp activationPolicy] != policy)
+         {
+             NSMenu* mainMenu;
+             NSMenu* submenu;
+@@ -326,7 +330,7 @@ - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+                 }
+             }
+
+-            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
++            [NSApp setActivationPolicy:policy];
+
+             if (activateIfTransformed)
+                 [self tryToActivateIgnoringOtherApps:YES];
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 085ddbe..93ba37f 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -144,6 +144,7 @@
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+ extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
+ extern bool enable_app_nap;
++extern bool dock_accessory;
+
+ static inline CGRect cgrect_mac_from_win(CGRect rect)
+ {
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index 57aac27..c7027b4 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -55,6 +55,7 @@ bool use_precise_scrolling = true;
+ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
+ bool retina_enabled = false;
+ bool enable_app_nap = false;
++bool dock_accessory = false;
+
+ pthread_key_t macdrv_thread_data_key = 0;
+ UINT64 app_icon_callback = 0;
+@@ -265,6 +266,33 @@ static inline DWORD get_config_key(HKEY defkey, HKEY appkey, const char *name,
+ }
+
+
++/* Steam displays its main window in steamwebhelper.exe. Give only the
++ * bootstrapper accessory status, including when an updater restarts it. */
++static bool is_steam_bootstrapper(const WCHAR *image, const WCHAR *name)
++{
++    static const WCHAR steamW[] = {'s','t','e','a','m','.','e','x','e',0};
++    char *path = NULL, *end, *parent, *client;
++    bool match = false;
++
++    if (wcsicmp(name, steamW)) return false;
++    if (ntdll_get_unix_file_name(image, &path, FILE_OPEN)) goto done;
++    if (strcasestr(path, "/steamapps/common/")) goto done;
++    if (!(end = strrchr(path, '/'))) goto done;
++    *end = 0;
++    parent = strrchr(path, '/');
++    if (parent && !strcasecmp(parent + 1, "Steam"))
++        match = true;
++    else if (asprintf(&client, "%s/steamclient.dll", path) >= 0)
++    {
++        match = !access(client, F_OK);
++        free(client);
++    }
++done:
++    free(path);
++    return match;
++}
++
++
+ /***********************************************************************
+  *              setup_options
+  *
+@@ -285,6 +313,7 @@ static void setup_options(void)
+     appname = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
+     if ((p = wcsrchr(appname, '/'))) appname = p + 1;
+     if ((p = wcsrchr(appname, '\\'))) appname = p + 1;
++    dock_accessory = is_steam_bootstrapper(RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer, appname);
+     len = lstrlenW(appname);
+
+     if (len && len < MAX_PATH)
